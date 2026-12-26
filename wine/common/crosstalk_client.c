@@ -197,3 +197,60 @@ BOOL ct_ping(ct_conn *c) {
 	char reply[64];
 	return simple(c, "PING", reply, sizeof reply);
 }
+
+static BOOL recv_all(SOCKET s, void *buf, size_t n) {
+	char *p = buf;
+	while (n > 0) {
+		int k = recv(s, p, (int)n, 0);
+		if (k <= 0) return FALSE;
+		p += k;
+		n -= (size_t)k;
+	}
+	return TRUE;
+}
+
+/* Reads the audio that follows RENDER's reply. Leaving it part-read is how a
+ * render is cancelled, so anything but a clean end drops the connection. */
+static BOOL recv_audio(ct_conn *c, ct_audio audio, void *ctx) {
+	short samples[2048];
+	for (;;) {
+		unsigned left; /* little-endian on the wire, as every Windows is */
+		if (!recv_all(c->sock, &left, sizeof left)) break;
+		if (left == 0) return TRUE;
+		if (left == 0xFFFFFFFF) return FALSE; /* failed, but in step */
+		if (left % sizeof *samples) break;
+		while (left > 0) {
+			unsigned n = left > sizeof samples ? sizeof samples : left;
+			if (!recv_all(c->sock, samples, n) || !audio(ctx, samples, n / sizeof *samples)) goto out;
+			left -= n;
+		}
+	}
+out:
+	drop(c);
+	return FALSE;
+}
+
+BOOL ct_render(ct_conn *c, const wchar_t *text, int rate, int pitch, ct_audio audio, void *ctx) {
+	int u8len = WideCharToMultiByte(CP_UTF8, 0, text, -1, NULL, 0, NULL, NULL);
+	unsigned char *u8;
+	char *line, reply[64];
+	BOOL ok = FALSE;
+
+	if (u8len <= 0) return FALSE;
+	u8 = malloc((size_t)u8len);
+	line = malloc(48 + ((size_t)u8len + 2) / 3 * 4);
+	if (u8 && line) {
+		WideCharToMultiByte(CP_UTF8, 0, text, -1, (char *)u8, u8len, NULL, NULL);
+		sprintf(line, "RENDER %d %d ", rate, pitch);
+		base64(u8, (size_t)u8len - 1, line + strlen(line));
+		EnterCriticalSection(&c->lock);
+		/* Cancelling drops the connection, which is no reason to hold off
+		 * making the next one. */
+		c->last_attempt = 0;
+		if (request(c, line, reply, sizeof reply)) ok = recv_audio(c, audio, ctx);
+		LeaveCriticalSection(&c->lock);
+	}
+	free(u8);
+	free(line);
+	return ok;
+}

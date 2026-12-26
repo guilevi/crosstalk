@@ -116,6 +116,7 @@ final class BottleList: ObservableObject {
 		var same = [
 			("\(win)/x64/nvda.exe", "\(path)/\(BottleWatcher.standIn)"),
 			("\(win)/x64/uiautomationcore.dll", "\(c)/windows/system32/uiautomationcore.dll"),
+			("\(win)/x64/crosstalk_sapi.dll", "\(c)/Program Files/Crosstalk/crosstalk_sapi.dll"),
 		]
 		if let cx = crossOver {
 			same.append((cx.appendingPathComponent("Contents/SharedSupport/CrossOver/lib/wine/x86_64-windows/uiautomationcore.dll").path,

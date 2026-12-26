@@ -42,4 +42,13 @@ int ct_speaking(ct_conn *c);
 BOOL ct_wait(ct_conn *c, unsigned long long id, int timeout_ms);
 BOOL ct_ping(ct_conn *c);
 
+/* What ct_render's audio is: mono, 16-bit, at this rate. */
+#define CT_RENDER_RATE 22050
+/* Receives audio as it is rendered, and may change it in place; returns FALSE
+ * to cancel. */
+typedef BOOL (*ct_audio)(void *ctx, short *samples, unsigned count);
+/* Renders text in the SAPI voice instead of speaking it. rate and pitch are
+ * SAPI's -10..10. Returns FALSE if cancelled, failed or unreachable. */
+BOOL ct_render(ct_conn *c, const wchar_t *text, int rate, int pitch, ct_audio audio, void *ctx);
+
 #endif

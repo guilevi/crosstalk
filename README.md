@@ -3,7 +3,8 @@
 Speech for Windows programs running under CrossOver/Wine on macOS, by
 pretending to be NVDA running inside the bottle. Programs that talk directly to NVDA
 (also tested with Prism and Tolk) work unmodified and speak with
-macOS voices, as long as Crosstalk is running.
+macOS voices, as long as Crosstalk is running. Programs that use Windows' own speech
+(SAPI 5) get a voice too, with its own settings.
 
 Crosstalk only mirrors the parts of NVDA that matter for programs and games that talk directly to it through the controller client or UIA messages. It doesn't do any work to actually read the screen.
 
@@ -15,15 +16,18 @@ Crosstalk does nothing to let you access Windows UI controls, so games that show
 
 ## Pieces
 
-A Windows program reaches Crosstalk by one of two routes:
+A Windows program reaches Crosstalk by one of three routes:
 
 1. **NVDA controller:** the program, or a speech library it uses like Prism or Tolk, calls `nvdaControllerClient.dll`. The DLL talks over
    ncalrpc (`NvdaCtlr.*` endpoints) to `nvda.exe`, which passes the speech onward.
 2. **UI Automation:** the program calls `UiaRaiseNotificationEvent`, which Crosstalk's
    `uiautomationcore.dll` proxy catches and passes on.
+3. **SAPI 5:** the program speaks with the SAPI voice named Crosstalk, which is
+   `crosstalk_sapi.dll`.
 
-Both pass speech back to Mac OS over loopback TCP on 127.0.0.1:47655 to `Crosstalk.app`,
-which speaks it with AVSpeechSynthesizer.
+All pass speech back to Mac OS over loopback TCP on 127.0.0.1:47655 to `Crosstalk.app`.
+It speaks the first two itself with AVSpeechSynthesizer. For SAPI it sends back audio
+instead, because SAPI programs may do their own thing with it, such as placing a voice in 3D.
 
 - **`Crosstalk.app`** (`app/`, `daemon/`): a menu-bar app holding the speech
   queue. It also gives the user a settings interface for language, voice, rate, volume and
@@ -46,8 +50,13 @@ which speaks it with AVSpeechSynthesizer.
     fix its NVDA backend can never start under Wine. Prism imports
     uiautomationcore, so the proxy is already in every process that loads
     Prism.
+- **`crosstalk_sapi.dll`** (`wine/sapi/`): a SAPI 5 engine, for 64-bit and 32-bit
+  programs. Wine's SAPI can host engines but comes without a working voice. This one
+  works with Wine's SAPI as it is, avoiding the parts Wine leaves as stubs, which stop
+  some other engines from speaking. Its voice, rate, volume and pitch are set under
+  SAPI voice in Settings; a program's own rate and pitch move from there.
 
-## Why both routes
+## Why both screen-reader routes
 
 Under Wine, Prism (0.18.2 and current) rejects NVDA because of the RPC stubs
 above, and falls back to UIA notifications. Those need a window owned by the
@@ -80,7 +89,7 @@ Every time there is a Crossover or Crosstalk update, you will need to update eac
 
 Switching a bottle on sets up `C:\Program Files\Crosstalk\nvda.exe`, the
 UIA proxy in `system32` and `syswow64` (Wine's originals backed up beside
-nvda.exe), and a `uiautomationcore` native-then-builtin DLL override.
+nvda.exe), the SAPI voice, and a `uiautomationcore` native-then-builtin DLL override.
 Switching it off puts everything back.
 
 ## Build
@@ -123,6 +132,7 @@ printf 'BOTTLES\n' | nc 127.0.0.1 47655    # running bottles and whether Crossta
 
 ```sh
 python3 tests/daemon_test.py                         # queue semantics, Crosstalk running
+python3 tests/render_test.py                         # audio for SAPI, Crosstalk running
 python3 tests/run_tests.py /path/to/bottle # end to end tests in a bottle
 ```
 

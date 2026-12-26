@@ -17,6 +17,11 @@
 //   RATE [0..100]          -> OK <0..100>       (no argument: query)
 //   VOLUME [0..100]        -> OK <0..100>
 //   PITCH [0..100]         -> OK <0..100>       (50 is the voice's default)
+//   SAPI <VOICE|LANGUAGE|RATE|VOLUME|PITCH> [value]
+//                          -> as those commands, for the SAPI voice's own settings
+//   RENDER <rate> <pitch> <base64>
+//                          -> OK <sample rate>, then audio (see Renderer.swift). Rate and
+//                             pitch are SAPI's -10..10, relative to the SAPI voice's settings
 //   HISTORY [n]            -> OK <n>, then n lines: <event>\t<id>\t<source>\t<text>
 //   SOURCE <name>          -> OK           label this connection in HISTORY
 //   BOTTLES                -> OK <n>, then n lines: <running|blocked>\t<bottle path>
@@ -55,6 +60,22 @@ final class Connection {
 		let speaker = Speaker.shared
 
 		switch cmd {
+		case "SAPI":
+			let words = Array(parts[1...])
+			guard let sub = words.first?.uppercased(), ["VOICE", "LANGUAGE", "RATE", "VOLUME", "PITCH"].contains(sub) else {
+				writeLine(fd, "ERR parse"); break
+			}
+			voiceCommand(sub, words.count > 1 ? words[1] : nil, Renderer.shared.voice)
+		case "RENDER":
+			let args = line.split(separator: " ").map(String.init)
+			guard args.count == 4, let rate = Float(args[1]), let pitch = Float(args[2]),
+			      let raw = Data(base64Encoded: args[3]), let text = String(data: raw, encoding: .utf8) else {
+				writeLine(fd, "ERR parse"); break
+			}
+			let src = source
+			DispatchQueue.main.async { speaker.noteRender(text, source: src) }
+			writeLine(fd, "OK \(Int(Renderer.sampleRate))")
+			return Renderer.shared.render(text, rate: rate, pitch: pitch, to: fd)
 		case "PING":
 			writeLine(fd, "OK crosstalkd \(VERSION)")
 		case "SPEAK":
@@ -81,24 +102,11 @@ final class Connection {
 			lock.lock(); let r = result; lock.unlock()
 			writeLine(fd, "OK \(r)")
 		case "VOICES":
-			let list = onMain { speaker.allVoices.map { "\($0.identifier)\t\($0.name)\t\($0.language)" } }
+			let list = onMain { VoiceSettings.allVoices.map { "\($0.identifier)\t\($0.name)\t\($0.language)" } }
 			writeLine(fd, "OK \(list.count)")
 			for l in list { writeLine(fd, l) }
-		case "VOICE":
-			if let id = arg, !id.isEmpty {
-				guard onMain({ speaker.setVoice(id == "-" ? nil : id) }) else { writeLine(fd, "ERR voice"); break }
-			}
-			writeLine(fd, "OK \(onMain { speaker.currentVoice() })")
-		case "LANGUAGE":
-			if let lang = arg, !lang.isEmpty {
-				guard onMain({ speaker.setLanguage(lang == "-" ? nil : lang) }) else { writeLine(fd, "ERR language"); break }
-			}
-			writeLine(fd, "OK \(onMain { speaker.effectiveLanguage })")
-		case "RATE", "VOLUME", "PITCH":
-			let v = arg.flatMap(Float.init)
-			if arg != nil && v == nil { writeLine(fd, "ERR parse"); break }
-			let r = onMain { cmd == "RATE" ? speaker.rate(v) : cmd == "VOLUME" ? speaker.volume(v) : speaker.pitch(v) }
-			writeLine(fd, "OK \(Int(r.rounded()))")
+		case "VOICE", "LANGUAGE", "RATE", "VOLUME", "PITCH":
+			voiceCommand(cmd, arg, speaker.voice)
 		case "HISTORY":
 			let lines = onMain { speaker.recentHistory(arg.flatMap { Int($0) } ?? 50) }
 			writeLine(fd, "OK \(lines.count)")
@@ -120,6 +128,33 @@ final class Connection {
 			writeLine(fd, "ERR unknown")
 		}
 		return true
+	}
+
+	/// Queries or changes one of a voice's settings.
+	private func voiceCommand(_ cmd: String, _ arg: String?, _ v: VoiceSettings) {
+		switch cmd {
+		case "VOICE":
+			if let id = arg, !id.isEmpty {
+				guard onMain({ v.setVoice(id == "-" ? nil : id) }) else { return writeLine(fd, "ERR voice") }
+			}
+			writeLine(fd, "OK \(onMain { v.currentVoice() })")
+		case "LANGUAGE":
+			if let lang = arg, !lang.isEmpty {
+				guard onMain({ v.setLanguage(lang == "-" ? nil : lang) }) else { return writeLine(fd, "ERR language") }
+			}
+			writeLine(fd, "OK \(onMain { v.effectiveLanguage })")
+		default:
+			let n = arg.flatMap(Float.init)
+			if arg != nil && n == nil { return writeLine(fd, "ERR parse") }
+			let r = onMain { () -> Float in
+				switch cmd {
+				case "RATE": if let n { v.setRate(n) }; return v.rate
+				case "VOLUME": if let n { v.setVolume(n) }; return v.volume
+				default: if let n { v.setPitch(n) }; return v.pitch
+				}
+			}
+			writeLine(fd, "OK \(Int(r.rounded()))")
+		}
 	}
 
 	func serve() {

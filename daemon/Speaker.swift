@@ -25,26 +25,102 @@ enum SpeakMode: Int {
 	case replacePending = 4
 }
 
-// MARK: - Preferences
+// MARK: - Voice settings
 
-struct Preferences {
+enum Preferences {
 	static let defaults = UserDefaults(suiteName: "com.guilevi.crosstalk") ?? .standard
+}
 
+/// A voice with its rate, volume and pitch, kept in the preferences. Speech
+/// from NVDA and UIA clients uses one set, the SAPI voice another.
+final class VoiceSettings: ObservableObject {
 	/// BCP-47 code; nil follows the system language.
-	var language: String? { didSet { Self.defaults.set(language, forKey: "language") } }
+	@Published private(set) var language: String? { didSet { save(language, "language") } }
 	/// Voice identifier; nil uses the language's default voice.
-	var voice: String? { didSet { Self.defaults.set(voice, forKey: "voice") } }
-	var rate: Float { didSet { Self.defaults.set(rate, forKey: "rate") } }
-	var volume: Float { didSet { Self.defaults.set(volume, forKey: "volume") } }
-	var pitch: Float { didSet { Self.defaults.set(pitch, forKey: "pitch") } }
+	@Published private(set) var voiceId: String? { didSet { save(voiceId, "voice") } }
+	@Published private(set) var rate: Float { didSet { save(rate, "rate") } }
+	@Published private(set) var volume: Float { didSet { save(volume, "volume") } }
+	@Published private(set) var pitch: Float { didSet { save(pitch, "pitch") } }
 
-	init() {
-		let d = Self.defaults
-		language = d.string(forKey: "language")
-		voice = d.string(forKey: "voice")
-		rate = d.object(forKey: "rate") as? Float ?? 50
-		volume = d.object(forKey: "volume") as? Float ?? 100
-		pitch = d.object(forKey: "pitch") as? Float ?? 50
+	private let prefix: String
+
+	init(prefix: String) {
+		self.prefix = prefix
+		let d = Preferences.defaults
+		language = d.string(forKey: prefix + "language")
+		voiceId = d.string(forKey: prefix + "voice")
+		rate = d.object(forKey: prefix + "rate") as? Float ?? 50
+		volume = d.object(forKey: prefix + "volume") as? Float ?? 100
+		pitch = d.object(forKey: prefix + "pitch") as? Float ?? 50
+	}
+
+	private func save(_ v: Any?, _ key: String) { Preferences.defaults.set(v, forKey: prefix + key) }
+
+	/// All installed voices, sorted by language then name.
+	static let allVoices: [AVSpeechSynthesisVoice] =
+		AVSpeechSynthesisVoice.speechVoices().sorted { ($0.language, $0.name) < ($1.language, $1.name) }
+
+	static let languages: [String] = Array(Set(allVoices.map(\.language))).sorted()
+
+	/// The language in effect: the chosen one, else the system's.
+	var effectiveLanguage: String { language ?? AVSpeechSynthesisVoice.currentLanguageCode() }
+
+	func voices(for language: String) -> [AVSpeechSynthesisVoice] {
+		Self.allVoices.filter { $0.language == language }
+	}
+
+	/// The chosen voice when it belongs to the chosen language, else that
+	/// language's default voice.
+	func voice() -> AVSpeechSynthesisVoice? {
+		let lang = effectiveLanguage
+		if let id = voiceId, let v = AVSpeechSynthesisVoice(identifier: id), v.language == lang { return v }
+		return AVSpeechSynthesisVoice(language: lang) ?? voices(for: lang).first
+	}
+
+	func currentVoice() -> String { voice()?.identifier ?? "" }
+
+	/// Choosing a voice also chooses its language.
+	func setVoice(_ id: String?) -> Bool {
+		guard let id else { voiceId = nil; return true }
+		guard let v = AVSpeechSynthesisVoice(identifier: id) else { return false }
+		language = v.language
+		voiceId = id
+		return true
+	}
+
+	/// nil follows the system language. The voice resets to the new language's
+	/// default unless the chosen one already speaks it.
+	func setLanguage(_ lang: String?) -> Bool {
+		if let lang, !Self.languages.contains(lang) { return false }
+		language = lang
+		if let id = voiceId, AVSpeechSynthesisVoice(identifier: id)?.language != effectiveLanguage {
+			voiceId = nil
+		}
+		return true
+	}
+
+	func setRate(_ v: Float) { rate = clamp(v) }
+	func setVolume(_ v: Float) { volume = clamp(v) }
+	func setPitch(_ v: Float) { pitch = clamp(v) }
+	private func clamp(_ v: Float) -> Float { max(0, min(100, v)) }
+
+	/// An utterance in this voice. The adjustments are SAPI's -10...10, which
+	/// move from the chosen setting towards the slowest or fastest, lowest or
+	/// highest.
+	func utterance(_ text: String, rateAdjust: Float = 0, pitchAdjust: Float = 0) -> AVSpeechUtterance {
+		func adjusted(_ base: Float, _ by: Float) -> Float {
+			let a = max(-10, min(10, by)) / 10
+			return a < 0 ? base + base * a : base + (100 - base) * a
+		}
+		let rate = adjusted(rate, rateAdjust), pitch = adjusted(pitch, pitchAdjust)
+		let u = AVSpeechUtterance(string: text)
+		u.voice = voice()
+		u.rate = AVSpeechUtteranceMinimumSpeechRate
+			+ (AVSpeechUtteranceMaximumSpeechRate - AVSpeechUtteranceMinimumSpeechRate) * rate / 100
+		u.volume = volume / 100
+		// 0..100 maps to AVSpeech's 0.5..2.0 pitch multiplier, 50 -> 1.0.
+		u.pitchMultiplier = pitch <= 50 ? 0.5 + pitch / 100 : 1 + (pitch - 50) / 50
+		return u
 	}
 }
 
@@ -76,7 +152,8 @@ final class Speaker: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, @u
 	var onEvent: ((String) -> Void)?
 
 	private let synth = AVSpeechSynthesizer()
-	@Published private(set) var settings = Preferences()
+	/// How NVDA and UIA clients sound.
+	let voice = VoiceSettings(prefix: "")
 	@Published private(set) var history: [Event] = []
 	private var queue: [Item] = []
 	private var current: (item: Item, utterance: AVSpeechUtterance)?
@@ -147,13 +224,7 @@ final class Speaker: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, @u
 			complete(item, .done)
 			return pump()
 		}
-		let u = AVSpeechUtterance(string: item.text)
-		u.voice = voice()
-		u.rate = AVSpeechUtteranceMinimumSpeechRate
-			+ (AVSpeechUtteranceMaximumSpeechRate - AVSpeechUtteranceMinimumSpeechRate) * settings.rate / 100
-		u.volume = settings.volume / 100
-		// 0..100 maps to AVSpeech's 0.5..2.0 pitch multiplier, 50 -> 1.0.
-		u.pitchMultiplier = settings.pitch <= 50 ? 0.5 + settings.pitch / 100 : 1 + (settings.pitch - 50) / 50
+		let u = voice.utterance(item.text)
 		current = (item, u)
 		synth.speak(u)
 	}
@@ -206,57 +277,13 @@ final class Speaker: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, @u
 		pump()
 	}
 
-	// MARK: Voices and settings
-
-	/// All installed voices, sorted by language then name.
-	private(set) lazy var allVoices: [AVSpeechSynthesisVoice] =
-		AVSpeechSynthesisVoice.speechVoices().sorted { ($0.language, $0.name) < ($1.language, $1.name) }
-
-	var languages: [String] { Array(Set(allVoices.map(\.language))).sorted() }
-
-	/// The language in effect: the chosen one, else the system's.
-	var effectiveLanguage: String { settings.language ?? AVSpeechSynthesisVoice.currentLanguageCode() }
-
-	func voices(for language: String) -> [AVSpeechSynthesisVoice] {
-		allVoices.filter { $0.language == language }
-	}
-
-	/// The chosen voice when it belongs to the chosen language, else that
-	/// language's default voice.
-	func voice() -> AVSpeechSynthesisVoice? {
-		let lang = effectiveLanguage
-		if let id = settings.voice, let v = AVSpeechSynthesisVoice(identifier: id), v.language == lang { return v }
-		return AVSpeechSynthesisVoice(language: lang) ?? voices(for: lang).first
-	}
-
-	func currentVoice() -> String { voice()?.identifier ?? "" }
-
-	/// Choosing a voice also chooses its language.
-	func setVoice(_ id: String?) -> Bool {
-		guard let id else { settings.voice = nil; return true }
-		guard let v = AVSpeechSynthesisVoice(identifier: id) else { return false }
-		settings.language = v.language
-		settings.voice = id
-		return true
-	}
-
-	/// nil follows the system language. The voice resets to the new language's
-	/// default unless the chosen one already speaks it.
-	func setLanguage(_ lang: String?) -> Bool {
-		if let lang, !languages.contains(lang) { return false }
-		settings.language = lang
-		if let id = settings.voice, AVSpeechSynthesisVoice(identifier: id)?.language != effectiveLanguage {
-			settings.voice = nil
-		}
-		return true
-	}
-
-	func rate(_ v: Float?) -> Float { if let v { settings.rate = clamp(v) }; return settings.rate }
-	func volume(_ v: Float?) -> Float { if let v { settings.volume = clamp(v) }; return settings.volume }
-	func pitch(_ v: Float?) -> Float { if let v { settings.pitch = clamp(v) }; return settings.pitch }
-	private func clamp(_ v: Float) -> Float { max(0, min(100, v)) }
-
 	// MARK: History
+
+	/// Notes text rendered for a SAPI program, which plays it itself.
+	func noteRender(_ text: String, source: String) {
+		record("render", Item(id: nextId, text: text, source: source, mode: .queue))
+		nextId += 1
+	}
 
 	private func record(_ kind: String, _ item: Item) {
 		let flat = item.text.replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\t", with: " ")

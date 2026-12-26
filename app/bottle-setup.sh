@@ -40,12 +40,20 @@ bottle() {
 # Our proxy names the DLL it forwards to; Wine's own copy does not.
 is_proxy() { [ -f "$1" ] && grep -q crosstalk_wineuia "$1"; }
 
+# SAPI voices are listed separately for 64-bit and 32-bit programs, so each
+# regsvr32 sees to its own. Reports the ones that did not work.
+sapi() {
+	[ -f "$DEST/crosstalk_sapi.dll" ] && bottle 'C:\windows\system32\regsvr32.exe' "$@" 'C:\Program Files\Crosstalk\crosstalk_sapi.dll' | grep -v Successfully || true
+	[ -f "$DEST/x86/crosstalk_sapi.dll" ] && bottle 'C:\windows\syswow64\regsvr32.exe' "$@" 'C:\Program Files\Crosstalk\x86\crosstalk_sapi.dll' | grep -v Successfully || true
+}
+
 case "$action" in
 uninstall)
 	bottle 'C:\Program Files\Crosstalk\nvda.exe' --quit
 	bottle reg delete 'HKCU\Software\Microsoft\Windows\CurrentVersion\Run' /v Crosstalk /f
 	bottle reg delete 'HKCU\Software\Wine\DllOverrides' /v uiautomationcore /f
 	bottle reg delete 'HKLM\Software\Crosstalk' /f
+	sapi /s /u
 	bottle cscript //nologo 'C:\Program Files\Crosstalk\shortcut.js' "$LINK" -
 	for d in system32 syswow64; do
 		if [ -f "$DEST/backup/$d/uiautomationcore.dll" ]; then
@@ -74,6 +82,17 @@ install)
 		cp "$CX/lib/wine/$2-windows/uiautomationcore.dll" "$C/windows/$1/crosstalk_wineuia.dll"
 		cp "$FILES/$3/uiautomationcore.dll" "$C/windows/$1/uiautomationcore.dll"
 	done
+
+	# The SAPI voice. Moved into place, not written over, since a program that
+	# is speaking has it loaded.
+	for pair in "x64 $DEST" "x86 $DEST/x86"; do
+		arch="${pair%% *}" to="${pair#* }"
+		[ "$arch" = x64 ] || [ -d "$C/windows/syswow64" ] || continue
+		mkdir -p "$to"
+		cp "$FILES/$arch/crosstalk_sapi.dll" "$to/crosstalk_sapi.new"
+		mv -f "$to/crosstalk_sapi.new" "$to/crosstalk_sapi.dll"
+	done
+	sapi /s
 
 	bottle reg add 'HKCU\Software\Wine\DllOverrides' /v uiautomationcore /d native,builtin /f
 	bottle reg add 'HKCU\Software\Microsoft\Windows\CurrentVersion\Run' /v Crosstalk \

@@ -80,25 +80,12 @@ struct SettingsView: View {
 
 	var body: some View {
 		Form {
-			Section("Voice") {
-				Picker("Language", selection: languageBinding) {
-					Text("System language (\(languageName(AVSystemLanguage())))").tag("")
-					ForEach(speaker.languages, id: \.self) { lang in
-						Text(languageName(lang)).tag(lang)
-					}
-				}
-				Picker("Voice", selection: voiceBinding) {
-					Text("Default for language").tag("")
-					ForEach(speaker.voices(for: speaker.effectiveLanguage), id: \.identifier) { v in
-						Text(voiceName(v)).tag(v.identifier)
-					}
-				}
-				percentSlider("Rate", value: speaker.settings.rate) { _ = speaker.rate($0) }
-				percentSlider("Volume", value: speaker.settings.volume) { _ = speaker.volume($0) }
-				percentSlider("Pitch", value: speaker.settings.pitch) { _ = speaker.pitch($0) }
-				Button("Test Speech") {
-					speaker.speak("This is how programs in your bottles will sound.", mode: .interrupt, source: "settings")
-				}
+			VoiceSection(title: "Voice", voice: speaker.voice) {
+				speaker.speak("This is how programs in your bottles will sound.", mode: .interrupt, source: "settings")
+			}
+			VoiceSection(title: "SAPI voice", prefix: "SAPI ", voice: Renderer.shared.voice,
+			             note: "For programs that use Windows' own speech (SAPI 5). They list it as Crosstalk, and can change its rate and pitch from what you choose here.") {
+				Renderer.shared.test("This is how the SAPI voice will sound.")
 			}
 
 			Section("Bottles") {
@@ -164,7 +151,7 @@ struct SettingsView: View {
 
 	/// Spoken text, newest first.
 	private var spoken: [Speaker.Event] {
-		speaker.history.filter { $0.kind == "speak" && !$0.text.isEmpty }.suffix(100).reversed()
+		speaker.history.filter { ($0.kind == "speak" || $0.kind == "render") && !$0.text.isEmpty }.suffix(100).reversed()
 	}
 
 	private func bottleStatus(_ b: BottleList.Bottle) -> String {
@@ -175,17 +162,51 @@ struct SettingsView: View {
 		case .outdated: return "Crosstalk on, needs an update"
 		}
 	}
+}
+
+/// The controls for one set of voice settings.
+struct VoiceSection: View {
+	let title: String
+	/// Starts each control's name, to tell the sections apart by ear.
+	var prefix = ""
+	@ObservedObject var voice: VoiceSettings
+	var note: String?
+	let test: () -> Void
+
+	var body: some View {
+		Section(title) {
+			if let note { Text(note).foregroundStyle(.secondary) }
+			Picker(label("Language"), selection: languageBinding) {
+				Text("System language (\(languageName(AVSystemLanguage())))").tag("")
+				ForEach(VoiceSettings.languages, id: \.self) { lang in
+					Text(languageName(lang)).tag(lang)
+				}
+			}
+			Picker(label("Voice"), selection: voiceBinding) {
+				Text("Default for language").tag("")
+				ForEach(voice.voices(for: voice.effectiveLanguage), id: \.identifier) { v in
+					Text(voiceName(v)).tag(v.identifier)
+				}
+			}
+			percentSlider(label("Rate"), value: voice.rate) { voice.setRate($0) }
+			percentSlider(label("Volume"), value: voice.volume) { voice.setVolume($0) }
+			percentSlider(label("Pitch"), value: voice.pitch) { voice.setPitch($0) }
+			Button("Test \(prefix)Speech", action: test)
+		}
+	}
+
+	private func label(_ s: String) -> String { prefix.isEmpty ? s : prefix + s.lowercased() }
 
 	private var languageBinding: Binding<String> {
-		Binding(get: { speaker.settings.language ?? "" },
-		        set: { _ = speaker.setLanguage($0.isEmpty ? nil : $0) })
+		Binding(get: { voice.language ?? "" },
+		        set: { _ = voice.setLanguage($0.isEmpty ? nil : $0) })
 	}
 
 	private var voiceBinding: Binding<String> {
 		Binding(get: {
-			guard let id = speaker.settings.voice, speaker.voice()?.identifier == id else { return "" }
+			guard let id = voice.voiceId, voice.voice()?.identifier == id else { return "" }
 			return id
-		}, set: { _ = speaker.setVoice($0.isEmpty ? nil : $0) })
+		}, set: { _ = voice.setVoice($0.isEmpty ? nil : $0) })
 	}
 
 	private func percentSlider(_ label: String, value: Float, set: @escaping (Float) -> Void) -> some View {

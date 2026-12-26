@@ -1,0 +1,6 @@
+LIBRARY crosstalk_sapi.dll
+EXPORTS
+	DllCanUnloadNow PRIVATE
+	DllGetClassObject PRIVATE
+	DllRegisterServer PRIVATE
+	DllUnregisterServer PRIVATE
