@@ -74,6 +74,12 @@ final class BottleWatcher {
 		}
 	}
 
+	/// Starts nvda.exe in the running bottles again, in case it was quit in one.
+	/// A bottle too new to be listed here is joined by the next poll.
+	func joinAll() {
+		for b in activeBottles { if let w = servers[b] { join(b, wineserver: w) } }
+	}
+
 	private func join(_ prefix: String, wineserver: String) {
 		guard checking.insert(prefix).inserted else { return }
 		// CrossOver's wrapper hangs forever on a bottle it cannot read, so

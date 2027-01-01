@@ -25,6 +25,7 @@
 //   HISTORY [n]            -> OK <n>, then n lines: <event>\t<id>\t<source>\t<text>
 //   SOURCE <name>          -> OK           label this connection in HISTORY
 //   BOTTLES                -> OK <n>, then n lines: <running|blocked>\t<bottle path>
+//   JOIN                   -> OK           start nvda.exe in running bottles that lack it
 //   QUIT                   -> OK           close this connection
 
 import Foundation
@@ -118,6 +119,9 @@ final class Connection {
 			}
 			writeLine(fd, "OK \(lines.count)")
 			for l in lines { writeLine(fd, l) }
+		case "JOIN":
+			onMain { BottleWatcher.shared.joinAll() }
+			writeLine(fd, "OK")
 		case "SOURCE":
 			source = (arg ?? "client").replacingOccurrences(of: "\t", with: " ")
 			writeLine(fd, "OK")

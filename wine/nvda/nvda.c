@@ -218,11 +218,11 @@ static BOOL start_rpc(void) {
 /* ---- daemon launch ------------------------------------------------------- */
 
 /* If Crosstalk is not up, run the launcher script the installer recorded (a
- * unix path), which opens the app in the background. Wine will not
- * CreateProcess a Mach-O binary and start.exe /unix passes no arguments on,
- * hence a script. */
+ * path Wine may have turned into a DOS one), which opens the app in the
+ * background. Wine execs a unix script given to CreateProcess; start.exe /unix
+ * would hand it to macOS to open, which does so in a Terminal window. */
 static void ensure_daemon(void) {
-	wchar_t path[1024], cmd[1200];
+	wchar_t path[1024], file[1040];
 	DWORD size = sizeof path, type;
 	STARTUPINFOW si = {0};
 	PROCESS_INFORMATION pi;
@@ -234,12 +234,16 @@ static void ensure_daemon(void) {
 		logf_("Crosstalk unreachable and no Launcher registered");
 		return;
 	}
-	_snwprintf(cmd, ARRAYSIZE(cmd), L"C:\\windows\\system32\\start.exe /b /unix \"%ls\"", path);
-	cmd[ARRAYSIZE(cmd) - 1] = 0;
-	logf_("launching daemon: %ls", cmd);
-	if (!CreateProcessW(NULL, cmd, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi)) return;
-	CloseHandle(pi.hThread);
-	CloseHandle(pi.hProcess);
+	_snwprintf(file, ARRAYSIZE(file), L"%ls%ls", path[0] == L'/' ? L"\\\\?\\unix" : L"", path);
+	file[ARRAYSIZE(file) - 1] = 0;
+	logf_("launching daemon: %ls", file);
+	if (!CreateProcessW(file, NULL, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi)) {
+		logf_("could not run it: %lu", GetLastError());
+		return;
+	}
+	/* A unix process has no Windows handles. */
+	if (pi.hThread) CloseHandle(pi.hThread);
+	if (pi.hProcess) CloseHandle(pi.hProcess);
 	for (i = 0; i < 50; i++) {
 		Sleep(100);
 		speech.last_attempt = 0;
@@ -280,6 +284,17 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, LPWSTR cmdline, int show) {
 	if (wcsstr(cmdline, L"--quit")) {
 		HWND other = FindWindowW(L"wxWindowClassNR", L"NVDA");
 		if (other) PostMessageW(other, WM_CLOSE, 0, 0);
+		return 0;
+	}
+
+	/* The bottle's CrossOver launcher. CrossOver keeps a launcher in the Dock
+	 * until everything it started has exited, so rather than stay, have
+	 * Crosstalk start the instance that does. */
+	if (wcsstr(cmdline, L"--launch")) {
+		ct_init(&speech, "nvda-launch");
+		ensure_daemon();
+		ct_join(&speech);
+		ct_close(&speech);
 		return 0;
 	}
 

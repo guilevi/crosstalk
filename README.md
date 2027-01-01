@@ -108,8 +108,8 @@ Crosstalk registers itself to open at login, and starts `nvda.exe` in any
 bottle that has it installed as soon as that bottle boots. It watches for the
 bottle's wineserver, because CrossOver doesn't seem to reliably run a bottle's Run
 keys. If a bottle boots first, its `nvda.exe` opens Crosstalk on the Mac in the
-background. The bottle also gets a **Crosstalk** launcher in CrossOver, to
-start `nvda.exe` by hand.
+background. The bottle also gets a **Crosstalk** launcher in CrossOver, which
+opens Crosstalk in the background if need be, has it start `nvda.exe`, and exits.
 
 Make sure to grant the removable volume permissions through Mac OS system settings if your bottles are on an external drive! Granting accessibility permissions will also allow you to stop speech with Control while other apps are in
   front.

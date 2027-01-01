@@ -41,6 +41,8 @@ int ct_speaking(ct_conn *c);
  * cancelled or unreachable. timeout_ms < 0 waits indefinitely. */
 BOOL ct_wait(ct_conn *c, unsigned long long id, int timeout_ms);
 BOOL ct_ping(ct_conn *c);
+/* Has Crosstalk start nvda.exe in every running bottle that lacks it. */
+BOOL ct_join(ct_conn *c);
 
 /* What ct_render's audio is: mono, 16-bit, at this rate. */
 #define CT_RENDER_RATE 22050

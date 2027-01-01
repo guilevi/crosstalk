@@ -198,6 +198,11 @@ BOOL ct_ping(ct_conn *c) {
 	return simple(c, "PING", reply, sizeof reply);
 }
 
+BOOL ct_join(ct_conn *c) {
+	char reply[64];
+	return simple(c, "JOIN", reply, sizeof reply);
+}
+
 static BOOL recv_all(SOCKET s, void *buf, size_t n) {
 	char *p = buf;
 	while (n > 0) {

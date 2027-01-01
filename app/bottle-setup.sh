@@ -99,7 +99,7 @@ install)
 		/d '"C:\Program Files\Crosstalk\nvda.exe"' /f
 	bottle reg add 'HKLM\Software\Crosstalk' /v Launcher /d "$LAUNCHER" /f
 	bottle cscript //nologo 'C:\Program Files\Crosstalk\shortcut.js' "$LINK" \
-		'C:\Program Files\Crosstalk\nvda.exe' 'Start speech through Crosstalk'
+		'C:\Program Files\Crosstalk\nvda.exe' 'Start speech through Crosstalk' --launch
 
 	# Run the stand-in now too; from here on the bottle starts it itself.
 	CX_BOTTLE_PATH="$(dirname "$BOTTLE")" "$CX/bin/wine" --bottle "$(basename "$BOTTLE")" \

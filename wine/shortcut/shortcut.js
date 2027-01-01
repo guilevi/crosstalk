@@ -1,4 +1,4 @@
-// cscript shortcut.js <link path> <target> <description>
+// cscript shortcut.js <link path> <target> <description> [arguments]
 // Creates (or, with "-" as target, deletes) a Start Menu shortcut, which
 // CrossOver lists as a launcher for the bottle.
 var a = WScript.Arguments;
@@ -11,5 +11,6 @@ if (a(1) == "-") {
 	var s = WScript.CreateObject("WScript.Shell").CreateShortcut(a(0));
 	s.TargetPath = a(1);
 	s.Description = a(2);
+	if (a.length > 3) s.Arguments = a(3);
 	s.Save();
 }

@@ -9,7 +9,7 @@ import AVFoundation
 import Combine
 import Foundation
 
-let VERSION = "0.2.0"
+let VERSION = "0.3.0"
 
 /// How a new utterance relates to what is already speaking or queued.
 enum SpeakMode: Int {

@@ -159,7 +159,8 @@ func writeLauncher() {
 	let script = """
 	#!/bin/sh
 	# Run from inside a Wine bottle by crosstalk's nvda.exe when Crosstalk is not
-	# running. Wine's start.exe /unix passes no arguments, hence this script.
+	# running. Opening it when it is would bring up its settings.
+	pgrep -xq Crosstalk && exit
 	exec /usr/bin/open -g -a '\(Bundle.main.bundlePath.replacingOccurrences(of: "'", with: "'\\''"))' --args --background
 
 	"""
